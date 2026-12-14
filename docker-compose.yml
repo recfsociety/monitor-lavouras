@@ -1,0 +1,11 @@
+services:
+  monitor:
+    build: .
+    image: ghcr.io/recfsociety/monitor-lavouras:latest
+    container_name: monitor-lavouras
+    ports:
+      - "8000:8000"
+    environment:
+      # 1 = modo demonstração (dados simulados, funciona sem internet)
+      MONITOR_DEMO: "${MONITOR_DEMO:-0}"
+    restart: unless-stopped

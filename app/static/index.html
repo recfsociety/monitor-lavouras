@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="pt-BR" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Monitor de Lavouras · NDVI Sentinel-2</title>
+  <link rel="stylesheet" href="/static/vendor/tailwind.css">
+  <link rel="stylesheet" href="/static/vendor/leaflet.css">
+  <link rel="stylesheet" href="/static/vendor/leaflet.draw.css">
+  <script src="/static/vendor/leaflet.js"></script>
+  <script src="/static/vendor/leaflet.draw.js"></script>
+  <script src="/static/vendor/chart.umd.js"></script>
+  <style>
+    body { font-family: ui-sans-serif, -apple-system, "Segoe UI", sans-serif; }
+    .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+    .glass { background: rgba(8,16,28,.86); backdrop-filter: blur(14px); border: 1px solid rgba(57,255,136,.22); }
+    .neon { text-shadow: 0 0 10px rgba(57,255,136,.7); }
+    .leaflet-container { background: #05080d; }
+    .leaflet-draw-toolbar a { background-color: #e5ffe9 !important; }
+    ::-webkit-scrollbar { width: 8px } ::-webkit-scrollbar-thumb { background: #1f3b2c; border-radius: 4px }
+    .cena.ativa { border-color: #39ff88; box-shadow: 0 0 12px rgba(57,255,136,.35) }
+  </style>
+</head>
+<body class="h-full bg-[#05080d] text-slate-200">
+<div class="flex h-full">
+  <!-- painel -->
+  <aside class="w-[380px] shrink-0 h-full overflow-y-auto glass border-y-0 border-l-0 p-4 space-y-4 z-[1000]">
+    <div>
+      <div class="flex items-center justify-between">
+        <h1 class="text-xl font-bold tracking-wide text-[#39ff88] neon">🛰 Monitor de Lavouras</h1>
+        <span id="fonte" class="mono text-[10px] px-2 py-0.5 rounded-full bg-emerald-900/50 text-emerald-300">…</span>
+      </div>
+      <p class="text-xs text-slate-400 mt-1">NDVI das imagens Sentinel-2 (ESA · 10 m · grátis)</p>
+    </div>
+
+    <section class="space-y-2">
+      <h2 class="text-[11px] uppercase tracking-[.2em] text-emerald-300">1 · Área (talhão)</h2>
+      <p class="text-xs text-slate-400">Desenhe um polígono ou retângulo no mapa com as ferramentas do canto superior esquerdo.</p>
+      <div class="flex gap-2">
+        <input id="nomeTalhao" placeholder="Nome do talhão" class="flex-1 bg-black/40 border border-slate-700 rounded-lg px-2 py-1.5 text-sm">
+        <button id="salvarTalhao" class="px-3 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-sm">Salvar</button>
+      </div>
+      <select id="talhoes" class="w-full bg-black/40 border border-slate-700 rounded-lg px-2 py-1.5 text-sm"><option value="">Talhões salvos…</option></select>
+      <div id="infoArea" class="mono text-xs text-slate-400">Nenhuma área desenhada.</div>
+    </section>
+
+    <section class="space-y-2">
+      <h2 class="text-[11px] uppercase tracking-[.2em] text-emerald-300">2 · Período</h2>
+      <div class="grid grid-cols-2 gap-2">
+        <label class="text-xs text-slate-400">Início<input id="inicio" type="date" class="mt-1 w-full bg-black/40 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-slate-200"></label>
+        <label class="text-xs text-slate-400">Fim<input id="fim" type="date" class="mt-1 w-full bg-black/40 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-slate-200"></label>
+      </div>
+      <label class="text-xs text-slate-400 block">Nuvens no máximo: <b id="nuvemTxt" class="text-slate-200">30%</b>
+        <input id="nuvem" type="range" min="5" max="100" step="5" value="30" class="w-full accent-emerald-400">
+      </label>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="btnBuscar" class="py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-sm">Buscar imagens</button>
+        <button id="btnSerie" class="py-2 rounded-lg border border-emerald-500 text-emerald-300 hover:bg-emerald-500/10 text-sm">Série temporal</button>
+      </div>
+      <div id="msg" class="text-xs text-amber-300 min-h-[1rem]"></div>
+    </section>
+
+    <section class="space-y-2">
+      <h2 class="text-[11px] uppercase tracking-[.2em] text-emerald-300">3 · Imagens encontradas</h2>
+      <div id="cenas" class="grid grid-cols-3 gap-2 text-xs"></div>
+    </section>
+
+    <section id="painelStats" class="space-y-2 hidden">
+      <h2 class="text-[11px] uppercase tracking-[.2em] text-emerald-300">Resultado <span id="dataCena" class="normal-case tracking-normal text-slate-400"></span></h2>
+      <div class="grid grid-cols-3 gap-2 text-center">
+        <div class="rounded-lg bg-black/40 p-2"><div class="text-[10px] text-slate-400">NDVI médio</div><div id="sMedia" class="text-2xl font-bold text-[#39ff88] neon mono">–</div></div>
+        <div class="rounded-lg bg-black/40 p-2"><div class="text-[10px] text-slate-400">Área</div><div id="sArea" class="text-lg font-semibold mono">–</div></div>
+        <div class="rounded-lg bg-black/40 p-2"><div class="text-[10px] text-slate-400">Sem nuvem</div><div id="sValidos" class="text-lg font-semibold mono">–</div></div>
+      </div>
+      <div class="mono text-[11px] text-slate-400">mediana <b id="sMediana" class="text-slate-200">–</b> · p10 <b id="sP10" class="text-slate-200">–</b> · p90 <b id="sP90" class="text-slate-200">–</b></div>
+      <div id="classes" class="space-y-1"></div>
+      <label class="text-xs text-slate-400 block">Opacidade da camada
+        <input id="opac" type="range" min="0" max="100" value="85" class="w-full accent-emerald-400">
+      </label>
+    </section>
+
+    <section id="painelSerie" class="space-y-2 hidden">
+      <div class="flex items-center justify-between">
+        <h2 class="text-[11px] uppercase tracking-[.2em] text-emerald-300">Série temporal</h2>
+        <button id="csv" class="text-xs text-emerald-300 hover:underline">⬇ CSV</button>
+      </div>
+      <div class="rounded-lg bg-black/40 p-2"><canvas id="grafico" height="170"></canvas></div>
+      <p class="text-[11px] text-slate-500">Clique num ponto para ver o mapa daquela data.</p>
+    </section>
+
+    <footer class="text-[10px] text-slate-500 pt-2 border-t border-slate-800">
+      Contém dados modificados do Copernicus Sentinel (ESA). Imagens via AWS Open Data / Earth Search.
+      Mapa base © Esri. NDVI é um indicador; confirme em campo antes de decidir.
+    </footer>
+  </aside>
+
+  <!-- mapa -->
+  <main class="relative flex-1">
+    <div id="mapa" class="absolute inset-0"></div>
+    <div class="absolute bottom-4 right-4 z-[1000] glass rounded-xl px-3 py-2 text-[11px]">
+      <div class="mb-1 text-slate-300">NDVI</div>
+      <div class="h-2.5 w-48 rounded" style="background:linear-gradient(90deg,#78461e,#b5651d,#e8c547,#8bd346,#2ea046,#0a5a28)"></div>
+      <div class="flex justify-between mono text-slate-400 mt-0.5"><span>-0.2</span><span>0.2</span><span>0.5</span><span>1.0</span></div>
+    </div>
+    <div id="carregando" class="hidden absolute inset-0 z-[1100] grid place-items-center bg-black/40">
+      <div class="glass rounded-xl px-5 py-3 mono text-sm text-emerald-300">◌ processando imagem de satélite…</div>
+    </div>
+  </main>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const hoje = new Date(), ini = new Date(hoje - 120 * 864e5);
+$("fim").value = hoje.toISOString().slice(0, 10);
+$("inicio").value = ini.toISOString().slice(0, 10);
+$("nuvem").oninput = () => ($("nuvemTxt").textContent = $("nuvem").value + "%");
+
+// ---------- mapa
+const mapa = L.map("mapa", { zoomControl: true }).setView([-18.55, -53.13], 12); // região de Costa Rica/MS
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+  maxZoom: 19, attribution: "Imagens © Esri, Maxar, Earthstar Geographics",
+}).addTo(mapa);
+const desenhados = new L.FeatureGroup().addTo(mapa);
+mapa.addControl(new L.Control.Draw({
+  edit: { featureGroup: desenhados },
+  draw: { polyline: false, circle: false, marker: false, circlemarker: false,
+          polygon: { shapeOptions: { color: "#39ff88", weight: 2, fillOpacity: 0.05 } },
+          rectangle: { shapeOptions: { color: "#39ff88", weight: 2, fillOpacity: 0.05 } } },
+}));
+let geometria = null, camada = null, grafico = null, ultimaSerie = [];
+
+function definirArea(layer) {
+  if (layer.setStyle) layer.setStyle({ color: "#39ff88", weight: 2, fillOpacity: 0.05 });
+  desenhados.clearLayers(); desenhados.addLayer(layer);
+  geometria = layer.toGeoJSON().geometry;
+  const ha = L.GeometryUtil && L.GeometryUtil.geodesicArea ? L.GeometryUtil.geodesicArea(layer.getLatLngs()[0]) / 1e4 : null;
+  $("infoArea").textContent = ha ? `Área desenhada: ${ha.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} ha` : "Área definida.";
+}
+mapa.on(L.Draw.Event.CREATED, (e) => definirArea(e.layer));
+mapa.on(L.Draw.Event.EDITED, (e) => e.layers.eachLayer(definirArea));
+
+// ---------- talhões salvos (no navegador)
+const lerTalhoes = () => { try { return JSON.parse(localStorage.getItem("talhoes") || "{}"); } catch { return {}; } };
+function listarTalhoes() {
+  const t = lerTalhoes();
+  $("talhoes").innerHTML = '<option value="">Talhões salvos…</option>' + Object.keys(t).map((n) => `<option>${n}</option>`).join("");
+}
+$("salvarTalhao").onclick = () => {
+  if (!geometria) return aviso("Desenhe a área primeiro.");
+  const nome = $("nomeTalhao").value.trim() || `Talhão ${Object.keys(lerTalhoes()).length + 1}`;
+  const t = lerTalhoes(); t[nome] = geometria;
+  try { localStorage.setItem("talhoes", JSON.stringify(t)); } catch {}
+  listarTalhoes(); $("talhoes").value = nome; aviso(`"${nome}" salvo.`, true);
+};
+$("talhoes").onchange = () => {
+  const g = lerTalhoes()[$("talhoes").value];
+  if (!g) return;
+  const layer = L.geoJSON(g, { style: { color: "#39ff88", weight: 2, fillOpacity: 0.05 } }).getLayers()[0];
+  definirArea(layer); mapa.fitBounds(layer.getBounds(), { padding: [40, 40] });
+};
+listarTalhoes();
+
+// ---------- API
+function aviso(t, ok) { $("msg").textContent = t || ""; $("msg").className = "text-xs min-h-[1rem] " + (ok ? "text-emerald-300" : "text-amber-300"); }
+async function api(rota, corpo) {
+  const r = await fetch(rota, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : (j.detail?.[0]?.msg || `Erro ${r.status}`));
+  return j;
+}
+const periodo = () => ({ geometria, inicio: $("inicio").value, fim: $("fim").value, nuvem_max: +$("nuvem").value });
+const carregando = (v) => $("carregando").classList.toggle("hidden", !v);
+
+$("btnBuscar").onclick = async () => {
+  if (!geometria) return aviso("Desenhe a área (talhão) no mapa primeiro.");
+  aviso("Buscando imagens…", true); $("cenas").innerHTML = "";
+  try {
+    const { cenas } = await api("/api/cenas", periodo());
+    if (!cenas.length) return aviso("Nenhuma imagem no período com esse limite de nuvens. Aumente o período ou o limite.");
+    aviso(`${cenas.length} imagens encontradas.`, true);
+    $("cenas").innerHTML = cenas.map((c) => `
+      <button data-id="${c.id}" data-data="${c.data}" class="cena rounded-lg border border-slate-700 bg-black/40 p-2 text-left hover:border-emerald-400">
+        <div class="mono text-slate-200">${c.data.split("-").reverse().join("/")}</div>
+        <div class="text-[10px] ${c.nuvens < 10 ? "text-emerald-300" : "text-amber-300"}">☁ ${c.nuvens}%</div>
+      </button>`).join("");
+    document.querySelectorAll(".cena").forEach((b) => (b.onclick = () => mostrarCena(b.dataset.id, b.dataset.data)));
+    mostrarCena(cenas[0].id, cenas[0].data);
+  } catch (e) { aviso(e.message); }
+};
+
+async function mostrarCena(id, data) {
+  document.querySelectorAll(".cena").forEach((b) => b.classList.toggle("ativa", b.dataset.id === id));
+  carregando(true);
+  try {
+    const r = await api("/api/ndvi", { geometria, cena_id: id });
+    if (camada) mapa.removeLayer(camada);
+    camada = L.imageOverlay(r.imagem, r.bounds, { opacity: +$("opac").value / 100 }).addTo(mapa);
+    desenhados.bringToFront();
+    const s = r.estatisticas, f = (v) => (v == null ? "–" : v.toFixed(2));
+    $("painelStats").classList.remove("hidden");
+    $("dataCena").textContent = "· " + data.split("-").reverse().join("/");
+    $("sMedia").textContent = f(s.media); $("sMediana").textContent = f(s.mediana);
+    $("sP10").textContent = f(s.p10); $("sP90").textContent = f(s.p90);
+    $("sArea").textContent = s.area_ha.toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " ha";
+    $("sValidos").textContent = s.validos_pct + "%";
+    $("classes").innerHTML = s.classes.map((c) => `
+      <div class="flex items-center gap-2 text-xs">
+        <span class="w-3 h-3 rounded-sm" style="background:${c.cor}"></span>
+        <span class="flex-1 text-slate-300">${c.nome}</span>
+        <span class="mono text-slate-400">${c.area_ha.toLocaleString("pt-BR")} ha</span>
+        <div class="w-20 h-1.5 bg-slate-800 rounded"><div class="h-full rounded" style="width:${c.pct}%;background:${c.cor}"></div></div>
+        <span class="mono w-10 text-right">${c.pct}%</span>
+      </div>`).join("");
+    if (s.validos_pct < 30) aviso("Muitas nuvens sobre a área nesta data — prefira outra imagem.");
+  } catch (e) { aviso(e.message); } finally { carregando(false); }
+}
+$("opac").oninput = () => camada && camada.setOpacity(+$("opac").value / 100);
+
+$("btnSerie").onclick = async () => {
+  if (!geometria) return aviso("Desenhe a área (talhão) no mapa primeiro.");
+  aviso("Calculando a série (pode levar até 1 min)…", true); carregando(true);
+  try {
+    const { serie } = await api("/api/serie", periodo());
+    ultimaSerie = serie.filter((p) => p.media != null);
+    if (!ultimaSerie.length) return aviso("Não consegui calcular nenhuma data no período.");
+    aviso(`${ultimaSerie.length} datas calculadas.`, true);
+    $("painelSerie").classList.remove("hidden");
+    if (grafico) grafico.destroy();
+    grafico = new Chart($("grafico"), {
+      type: "line",
+      data: { labels: ultimaSerie.map((p) => p.data.slice(5).split("-").reverse().join("/")),
+              datasets: [{ data: ultimaSerie.map((p) => p.media), borderColor: "#39ff88", backgroundColor: "rgba(57,255,136,.12)",
+                           fill: true, tension: 0.35, pointRadius: 4, pointBackgroundColor: "#39ff88" }] },
+      options: { plugins: { legend: { display: false } },
+                 scales: { y: { min: -0.1, max: 1, ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } },
+                           x: { ticks: { color: "#94a3b8", maxRotation: 0, autoSkip: true }, grid: { display: false } } },
+                 onClick: (_, el) => { if (el.length) { const p = ultimaSerie[el[0].index]; mostrarCena(p.cena_id, p.data); } } },
+    });
+  } catch (e) { aviso(e.message); } finally { carregando(false); }
+};
+
+$("csv").onclick = () => {
+  const linhas = ["data;ndvi_medio;pixels_sem_nuvem_pct;nuvens_cena_pct"].concat(
+    ultimaSerie.map((p) => `${p.data};${String(p.media).replace(".", ",")};${p.validos_pct};${p.nuvens}`));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([linhas.join("\n")], { type: "text/csv" }));
+  a.download = `ndvi_${($("talhoes").value || "talhao").replace(/\W+/g, "_")}.csv`; a.click();
+};
+
+fetch("/api/status").then((r) => r.json()).then((s) => {
+  $("fonte").textContent = s.demo ? "MODO DEMO" : "SENTINEL-2 AO VIVO";
+  $("fonte").className = "mono text-[10px] px-2 py-0.5 rounded-full " + (s.demo ? "bg-amber-900/50 text-amber-300" : "bg-emerald-900/50 text-emerald-300");
+});
+</script>
+</body>
+</html>
